@@ -7,9 +7,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-const BASE = 'http://49.232.160.212';
-const KEY = 'C:/Users/Sytus/Documents/deepseek-harness/default-workspace/.deploy/dsfortalent.pem';
-const HOST = 'root@49.232.160.212';
+const BASE = process.env.API_BASE || 'http://localhost:3001';
+const KEY = process.env.DEPLOY_KEY || 'C:/Users/Sytus/Documents/deepseek-harness/default-workspace/.deploy/dsfortalent.pem';
+const HOST = process.env.DEPLOY_HOST || 'root@49.232.160.212';
 
 let pass = 0, fail = 0;
 function check(name, ok, detail) {

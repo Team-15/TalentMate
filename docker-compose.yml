@@ -11,8 +11,8 @@ services:
       MYSQL_DATABASE: ${DB_NAME:-voice_calendar}
       MYSQL_CHARSET: utf8mb4
       MYSQL_COLLATION: utf8mb4_unicode_ci
-    ports:
-      - '${DB_PORT:-3306}:3306'
+    # 生产不向宿主机暴露 3306，仅容器内网访问。
+    # 本地开发若需直连，在 gitignore 的 docker-compose.override.yml 中自行映射端口。
     volumes:
       - mysql_data:/var/lib/mysql
       - ./server/db/init.sql:/docker-entrypoint-initdb.d/init.sql

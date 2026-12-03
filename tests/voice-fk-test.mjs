@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE = 'http://49.232.160.212';
+const BASE = process.env.API_BASE || 'http://localhost:3001';
 const SPEECH = process.argv[2];
 if (!SPEECH) { console.error('用法: node voice-fk-test.mjs <16k单声道wav>'); process.exit(2); }
 

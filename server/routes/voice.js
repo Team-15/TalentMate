@@ -1,5 +1,7 @@
+const { checkSchedule } = require('../services/scheduleConflicts');
 const express = require('express');
 const multer = require('multer');
+const fs = require('fs');
 const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const asrService = require('../services/asr');
@@ -7,6 +9,18 @@ const intentParser = require('../services/intentParser');
 const pool = require('../db'); // to be created
 const { logInteraction } = require('../services/interactions');
 const { voiceLimiter } = require('../middleware/rateLimit');
+
+/** 删除 multer 落盘的临时音频；忽略已不存在的文件 */
+async function cleanupAudio(filePath) {
+  if (!filePath) return;
+  try {
+    await fs.promises.unlink(filePath);
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      console.error('[Voice] 清理临时音频失败:', err.message);
+    }
+  }
+}
 
 const router = express.Router();
 
@@ -38,13 +52,11 @@ const upload = multer({
 // POST /api/voice/recognize - Full voice recognition pipeline
 // 语音识别消耗腾讯云 ASR + DeepSeek 额度，套用较严格的限流
 router.post('/recognize', voiceLimiter, upload.single('audio'), async (req, res) => {
+  const audioPath = req.file?.path;
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: '未收到音频文件' });
     }
-
-    const audioPath = req.file.path;
-    const userId = req.user.id;
 
     // Step 1: ASR - speech to text
     let transcript;
@@ -77,8 +89,22 @@ router.post('/recognize', voiceLimiter, upload.single('audio'), async (req, res)
     }
     intentResult.rawTranscript = transcript;
 
+    await finishRecognition(req, res, intentResult, transcript);
+  } catch (err) {
+    console.error('Voice recognize error:', err);
+    res.status(500).json({ success: false, message: '处理请求时出错，请稍后重试' });
+  } finally {
+    await cleanupAudio(audioPath);
+  }
+});
+
+// Keep the parsed command briefly so confirming never re-runs speech recognition.
+const pending = new Map();
+
+async function finishRecognition(req, res, intentResult, transcript) {
+  try {
     // Step 3: Execute based on intent
-    const result = await executeIntent(userId, intentResult);
+    const result = await executeIntent(req.user.id, intentResult, req.get('X-Schedule-Confirmation'));
 
     res.json({
       success: true,
@@ -99,9 +125,22 @@ router.post('/recognize', voiceLimiter, upload.single('audio'), async (req, res)
       },
     });
   } catch (err) {
-    console.error('Voice recognize error:', err);
-    res.status(500).json({ success: false, message: '处理请求时出错，请稍后重试' });
+    if (!err.scheduleConflict) throw err;
+    const key = require('node:crypto').randomUUID();
+    pending.set(key, { userId: req.user.id, intentResult, transcript });
+    setTimeout(() => pending.delete(key), 300000).unref();
+    res.status(409).json({ ...err.scheduleConflict, voiceKey: key });
   }
+}
+
+router.post('/confirm-schedule', async (req, res, next) => {
+  const command = pending.get(req.body.key);
+  if (!command || command.userId !== req.user.id) {
+    return res.status(410).json({ message: '语音确认已过期，请重新录音' });
+  }
+  pending.delete(req.body.key);
+  try { await finishRecognition(req, res, command.intentResult, command.transcript); }
+  catch (err) { next(err); }
 });
 
 // POST /api/voice/resolve-contact - Continue a voice add flow after user chooses a contact.
@@ -119,7 +158,7 @@ router.post('/resolve-contact', async (req, res) => {
       ...pendingIntent,
       resolvedContactId: Number(contactId),
       resolvedContact: contacts[0],
-    });
+    }, req.get('X-Schedule-Confirmation'));
     res.json({
       success: true,
       message: result.message,
@@ -131,6 +170,7 @@ router.post('/resolve-contact', async (req, res) => {
       },
     });
   } catch (err) {
+    if (err.scheduleConflict) return res.status(409).json(err.scheduleConflict);
     console.error('Resolve contact error:', err);
     res.status(500).json({ success: false, message: '联系人绑定失败' });
   }
@@ -139,7 +179,7 @@ router.post('/resolve-contact', async (req, res) => {
 /**
  * Execute business logic based on parsed intent.
  */
-async function executeIntent(userId, intentResult) {
+async function executeIntent(userId, intentResult, confirmation) {
   const { intent, queryKeywords, queryDate } = intentResult;
   const events = intentResult.events || [];
 
@@ -174,6 +214,7 @@ async function executeIntent(userId, intentResult) {
       }
       const eventType = normalizeEventType(intentResult.eventType || events[0]?.eventType || inferEventType(events[0]?.title || ''));
 
+      await checkSchedule(pool, userId, events, confirmation);
       const insertedIds = [];
       const insertedEvents = [];
       for (const ev of events) {
@@ -362,6 +403,7 @@ async function executeIntent(userId, intentResult) {
             String(newEndDt.getMinutes()).padStart(2, '0') + ':00';
         }
 
+        await checkSchedule(pool, userId, [{ title: newTitle, startTime: finalStart, endTime: finalEnd }], confirmation, ev.id);
         console.log('[Voice] MODIFY - final:', { newTitle, finalDate, finalTime, finalStart, finalEnd });
 
         await pool.query(
@@ -490,9 +532,10 @@ async function resolveContact(userId, intentResult) {
 
 function extractContactName(title) {
   const patterns = [
-    /和(.+?)(?:的)?(?:1对1|一对一|沟通|面谈|面试)/,
-    /给(.+?)(?:发|安排|创建|加)/,
-    /(.+?)(?:的)?(?:生日|入职周年|面试邀请|录用确认)/,
+    /给(.+?)(?:打电话|发消息|发邮件|安排|创建|加|送|约)/,
+    /和(.+?)(?:的)?(?:聊聊|近况|见面|吃饭|聚会|拜访|沟通)/,
+    /约(.+?)(?:吃饭|见面|聚会|出来)/,
+    /(.+?)(?:的)?(?:生日|纪念日|节日问候|道谢)/,
   ];
   for (const pattern of patterns) {
     const match = title.match(pattern);
@@ -519,12 +562,18 @@ function normalizeSearchKeyword(keyword, contactName) {
 
 function eventTypeCondition(eventType) {
   const map = {
-    one_on_one: ['沟通', '面谈', '1对1', '一对一'],
-    interview: ['面试'],
+    catch_up: ['聊聊', '近况', '打电话', '沟通'],
     birthday: ['生日'],
-    onboarding: ['入职', '周年'],
-    offer: ['录用', 'offer'],
-    followup: ['跟进'],
+    anniversary: ['纪念日', '周年'],
+    festival: ['节日', '春节', '中秋', '元旦', '圣诞'],
+    visit: ['见面', '拜访', '吃饭', '聚会'],
+    thanks: ['道谢', '谢谢', '回礼'],
+    // legacy
+    one_on_one: ['聊聊', '近况', '沟通', '1对1', '一对一'],
+    interview: ['聊聊'],
+    onboarding: ['纪念日', '周年'],
+    offer: ['联系'],
+    followup: ['跟进', '聊聊'],
   };
   const keywords = map[eventType] || [];
   return {
@@ -542,18 +591,29 @@ function hasExplicitDatePhrase(text) {
 }
 
 function inferEventType(text) {
-  if (/1对1|一对一|面谈|沟通/.test(text)) return 'one_on_one';
-  if (/面试/.test(text)) return 'interview';
   if (/生日/.test(text)) return 'birthday';
-  if (/入职|周年/.test(text)) return 'onboarding';
-  if (/录用|offer/i.test(text)) return 'offer';
-  if (/跟进/.test(text)) return 'followup';
+  if (/纪念日|结婚纪念|相识纪念/.test(text)) return 'anniversary';
+  if (/节日|春节|中秋|元旦|圣诞/.test(text)) return 'festival';
+  if (/见面|拜访|吃饭|聚会|约/.test(text)) return 'visit';
+  if (/道谢|谢谢|回礼/.test(text)) return 'thanks';
+  if (/聊聊|近况|打电话|聊聊天|沟通|1对1|一对一/.test(text)) return 'catch_up';
+  // legacy workplace phrases → personal equivalents
+  if (/面试|录用|offer|跟进|入职/i.test(text)) return 'catch_up';
   return 'general';
 }
 
+/** 新枚举 + 旧职场值映射到新值，保证读写兼容 */
 function normalizeEventType(value) {
-  const allowed = new Set(['general', 'one_on_one', 'interview', 'birthday', 'onboarding', 'offer', 'followup']);
-  return allowed.has(value) ? value : 'general';
+  const legacy = {
+    one_on_one: 'catch_up',
+    interview: 'catch_up',
+    onboarding: 'anniversary',
+    offer: 'thanks',
+    followup: 'catch_up',
+  };
+  const mapped = legacy[value] || value;
+  const allowed = new Set(['general', 'catch_up', 'birthday', 'anniversary', 'festival', 'visit', 'thanks']);
+  return allowed.has(mapped) ? mapped : 'general';
 }
 
 module.exports = router;

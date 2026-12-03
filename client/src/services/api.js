@@ -4,6 +4,7 @@
  *
  * 所有调用方已自带 `/api` 前缀，接口根地址见下面的 baseURL 说明。
  */
+import { Modal } from 'antd';
 import axios from 'axios';
 import { Capacitor } from '@capacitor/core';
 
@@ -45,7 +46,26 @@ api.interceptors.request.use(
 // Response interceptor: handle 401 globally
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const conflict = error.response?.data;
+    if (error.response?.status === 409 && conflict?.code === 'SCHEDULE_CONFLICT') {
+      const proceed = await new Promise(resolve => Modal.confirm({
+        title: '关怀日程时间重叠',
+        content: conflict.conflicts.join('；'),
+        okText: '仍然保存', cancelText: '返回调整',
+        onOk: () => resolve(true), onCancel: () => resolve(false),
+      }));
+      if (!proceed) {
+        conflict.message = '已取消保存，可调整时间后重试';
+        throw error;
+      }
+      const headers = { 'X-Schedule-Confirmation': conflict.token };
+      if (conflict.voiceKey) {
+        return api.post('/api/voice/confirm-schedule', { key: conflict.voiceKey }, { headers });
+      }
+      error.config.headers.set('X-Schedule-Confirmation', conflict.token);
+      return api.request(error.config);
+    }
     if (error.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('username');

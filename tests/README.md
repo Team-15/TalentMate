@@ -1,7 +1,8 @@
 # 测试脚本
 
 对应改造方案 §23「测试方案」与 §28「最低验收清单」。
-这些脚本打的是**真实生产后端**（`http://49.232.160.212`），不是 mock。
+默认打**本地后端**（`http://localhost:3001`）。需要打生产时显式设置：
+`API_BASE=http://49.232.160.212 node tests/api-test.mjs`。
 
 ---
 
@@ -18,10 +19,14 @@
 - 登录限流生效（20 次失败 / 15 分钟）
 
 ```bash
+# 本地（默认）
 node tests/api-test.mjs
+
+# 生产（显式指定）
+API_BASE=http://49.232.160.212 node tests/api-test.mjs
 ```
 
-> 会在生产库创建 `e2e_a_*` / `e2e_b_*` 测试账户，跑完请清理：
+> 若打生产库会创建 `e2e_a_*` / `e2e_b_*` 测试账户，跑完请清理：
 > ```sql
 > -- 先删依赖行（否则触发外键 1452）
 > DELETE l FROM interaction_logs l JOIN users u ON u.id=l.user_id

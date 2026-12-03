@@ -1,7 +1,10 @@
 /**
- * TalentMate 生产 API 测试（对应方案 §23.1 / §23.6）
+ * TalentMate API 测试（对应方案 §23.1 / §23.6）
  *
- * 直接打生产后端 http://49.232.160.212，覆盖：
+ * 默认打本地后端；需要打生产时显式设置：
+ *   API_BASE=http://49.232.160.212 node tests/api-test.mjs
+ *
+ * 覆盖：
  *   1. 未登录不能访问业务 API
  *   2. A 用户不能读取 B 用户数据（跨用户隔离）
  *   3. 非法输入被拒绝（缺字段、错误类型、超大载荷）
@@ -12,7 +15,7 @@
  *
  * 注意：所有写入都使用固定前缀的测试账户，运行结束会说明如何清理。
  */
-const BASE = 'http://49.232.160.212';
+const BASE = process.env.API_BASE || 'http://localhost:3001';
 const STAMP = String(Date.now()).slice(-6);
 const USER_A = { username: `e2e_a_${STAMP}`, email: `e2e_a_${STAMP}@example.com`, password: 'Test123456' };
 const USER_B = { username: `e2e_b_${STAMP}`, email: `e2e_b_${STAMP}@example.com`, password: 'Test123456' };

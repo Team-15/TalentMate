@@ -5,10 +5,13 @@ node_modules/
 dist/
 build/
 
-# 环境变量文件（包含敏感密钥）
+# 环境变量文件（包含敏感密钥与生产接口地址）
 .env
 .env.local
+.env.*
 .env.*.local
+!.env.example
+!client/.env.example
 
 # 操作系统生成文件
 .DS_Store

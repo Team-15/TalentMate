@@ -1,3 +1,4 @@
+import { exportCalendar } from '../../utils/exportCalendar';
 import React from 'react';
 import {
   DatePicker, Drawer, Form, Input, InputNumber, Select, Button,
@@ -169,7 +170,7 @@ function MobileCalendarPage() {
       }
     } catch (err) {
       if (err?.errorFields) return; // 表单校验失败
-      message.error('保存失败，请重试');
+      message.error(err.response?.data?.message || '保存失败，请重试');
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -293,7 +294,7 @@ function MobileCalendarPage() {
       {viewMode === 'agenda' && (
         <div className="px-4 pb-4">
           {grouped.length === 0 ? (
-            <EmptyBlock text="暂无关怀安排" hint="点右上角 ＋ 或右下角麦克风安排一次沟通" />
+            <EmptyBlock text="暂无关怀安排" hint="点右上角 ＋ 安排一次沟通" />
           ) : (
             grouped.map((group) => (
               <section key={group.date} className="mb-4">
@@ -430,7 +431,7 @@ function MobileCalendarPage() {
             onValuesChange={() => { dirtyRef.current = true; }}
           >
             <Form.Item name="title" label="事项标题" rules={[{ required: true, message: '请输入标题' }]}>
-              <Input placeholder="例如：和张伟1对1" size="large" />
+              <Input placeholder="例如：给妈妈打电话" size="large" />
             </Form.Item>
 
             <div className="grid grid-cols-2 gap-3">
@@ -456,7 +457,7 @@ function MobileCalendarPage() {
                 allowClear
                 showSearch
                 size="large"
-                placeholder="选择名册中的员工或候选人"
+                placeholder="选择名册中的家人、朋友或熟人"
                 optionFilterProp="label"
                 options={contacts.map((c) => ({
                   value: c.id,
@@ -557,13 +558,15 @@ function EventCard({ event, onEdit, onDelete, onMail, compact }) {
             menu={{
               items: [
                 { key: 'edit', label: '编辑' },
+                { key: 'ics', label: '导出日历 (.ics)' },
                 ...(event.contact_id ? [{ key: 'mail', label: '邮件草稿' }] : []),
                 { type: 'divider' },
                 { key: 'delete', label: '删除', danger: true },
               ],
               onClick: ({ key, domEvent }) => {
                 domEvent?.stopPropagation?.();
-                if (key === 'edit') onEdit();
+                if (key === 'ics') exportCalendar(event);
+                else if (key === 'edit') onEdit();
                 else if (key === 'mail') onMail();
                 else if (key === 'delete') {
                   Modal.confirm({

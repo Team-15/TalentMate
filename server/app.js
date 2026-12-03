@@ -5,6 +5,14 @@ dns.setDefaultResultOrder('ipv4first');
 // Load environment variables first
 require('dotenv').config({ path: '../.env' });
 
+// JWT_SECRET 必须在启动期就绪（在加载业务模块之前检查），
+// 缺失或过短时签发/验签才会在登录时才暴露问题
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret || String(jwtSecret).length < 32) {
+  console.error('[Auth] JWT_SECRET 未配置或长度不足 32，拒绝启动');
+  process.exit(1);
+}
+
 const express = require('express');
 const path = require('path');
 const cors = require('cors');
@@ -21,8 +29,29 @@ const pool = require('./db');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
+// CORS 白名单：同源部署 + 本地开发 + Capacitor；可通过 CORS_ORIGINS 覆盖
+const defaultCorsOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3001',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:3001',
+  'capacitor://localhost',
+  'http://localhost',
+];
+const corsOrigins = process.env.CORS_ORIGINS
+  ? process.env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+  : defaultCorsOrigins;
+
 // --------------- Middleware ---------------
-app.use(cors());
+app.use(cors({
+  origin(origin, callback) {
+    // 同源/非浏览器请求（无 Origin）一律放行；未列入白名单则拒绝（不抛错）
+    if (!origin || corsOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(null, false);
+  },
+}));
 // 限制 JSON 体积：CSV 粘贴导入是最大的合法载荷，1MB 足够，
 // 同时避免超大请求体拖垮进程（原实现用默认的 100kb，
 // 会让「粘贴 CSV 导入」在大批量时直接 413）

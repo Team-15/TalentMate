@@ -34,6 +34,12 @@ router.post('/register', authLimiter, async (req, res) => {
       return res.status(409).json({ success: false, message: '用户名已被注册' });
     }
 
+    // Check if email already exists（与 users.email UNIQUE 对齐）
+    const [emailTaken] = await pool.query('SELECT id FROM users WHERE email = ?', [email]);
+    if (emailTaken.length > 0) {
+      return res.status(409).json({ success: false, message: '邮箱已被注册' });
+    }
+
     // Hash password and create user
     const hashedPassword = await bcrypt.hash(password, 10);
     const [result] = await pool.query(

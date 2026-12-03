@@ -1,12 +1,14 @@
+import FollowupCard from '../../components/FollowupCard';
 import React from 'react';
 import { Empty, Spin, Tag } from 'antd';
 import dayjs from 'dayjs';
 import api from '../../services/api';
 
-function TimelinePanel({ contact }) {
+function TimelinePanel({ contact, onRefresh }) {
   const [loading, setLoading] = React.useState(false);
   const [data, setData] = React.useState(null);
 
+  const [revision, reload] = React.useReducer(n => n + 1, 0);
   React.useEffect(() => {
     if (!contact?.id) return;
     setLoading(true);
@@ -14,7 +16,7 @@ function TimelinePanel({ contact }) {
       .then((resp) => setData(resp.data.data))
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, [contact?.id]);
+  }, [contact?.id, revision]);
 
   if (!contact) {
     return <div className="h-full flex items-center justify-center"><Empty description="从名册或热力图选择一个人" /></div>;
@@ -43,6 +45,7 @@ function TimelinePanel({ contact }) {
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">
+        <FollowupCard key={contact.id} contact={contact} onSaved={() => { reload(); onRefresh(); }} />
         {loading ? (
           <div className="h-full flex items-center justify-center"><Spin /></div>
         ) : merged.length === 0 ? (
@@ -59,7 +62,7 @@ function TimelinePanel({ contact }) {
                     <Tag className="!m-0">{labelFor(item.action_type)}</Tag>
                   </div>
                   <p className="text-xs text-slate-400 mt-1">{dayjs(item.occurred_at).format('YYYY年M月D日 HH:mm')}</p>
-                  {item.detail && <p className="text-xs text-slate-500 mt-3 leading-relaxed">{item.detail}</p>}
+                  {item.detail && <p className="whitespace-pre-line text-xs text-slate-500 mt-3 leading-relaxed">{item.detail}</p>}
                 </div>
               </div>
             ))}
@@ -72,17 +75,25 @@ function TimelinePanel({ contact }) {
 
 function labelFor(type) {
   const map = {
+    contact_record: '联系记录',
     event_created: '日程',
     event_updated: '更新',
     event_cancelled: '已取消',
     mail_draft: '邮件草稿',
     mail_sent: '邮件已发',
-    one_on_one: '1对1',
-    interview: '面试',
+    reached_out: '已联系',
+    memory: '记忆',
+    catch_up: '聊聊',
     birthday: '生日',
-    onboarding: '入职',
-    offer: '录用',
-    followup: '跟进',
+    anniversary: '纪念日',
+    festival: '节日',
+    visit: '见面',
+    thanks: '道谢',
+    one_on_one: '聊聊',
+    interview: '聊聊',
+    onboarding: '纪念日',
+    offer: '道谢',
+    followup: '聊聊',
   };
   return map[type] || '互动';
 }
